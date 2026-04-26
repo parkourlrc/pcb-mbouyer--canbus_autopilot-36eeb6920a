@@ -46,6 +46,7 @@ const struct page_menu_entry const page_menu[] = {
 const struct page_menu_entry const conf_menu[] = {
 	{"cap correction", CAP_CORR },
 	{"gyro calibrate", GYRO_CORR },
+	{"rudder calibrate", RUDDER_CORR },
 	{"command factors", CONF_CMD_FACTORS },
 	{"command config", CONF_CMD_CONFIG },
 };      

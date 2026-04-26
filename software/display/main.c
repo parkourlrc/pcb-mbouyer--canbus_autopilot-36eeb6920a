@@ -259,7 +259,7 @@ static unsigned char check_light_long;
 static char
 next_page_from_auto_mode(void)
 {
-	if (received_auto_mode == 0)
+	if (received_auto_mode == AUTO_OFF || received_auto_mode == AUTO_RUDDER_CALIB)
 		return MAIN_DATA;
 	else if (received_auto_mode == AUTO_STANDBY)
 		return ACT_PAGE;
@@ -684,6 +684,8 @@ print_gostop()
 	case AUTO_STANDBY:
 		sprintf(lcd_displaybuf, "GO");
 		break;
+	case AUTO_RUDDER_CALIB:
+		sprintf(lcd_displaybuf, "--");
 	default:
 		sprintf(lcd_displaybuf, "STOP");
 		break;
@@ -1085,6 +1087,7 @@ page_engageddata(char pagechange) __wparam
 	if (previous_auto_mode != received_auto_mode) {
 		switch (received_auto_mode) {
 		case AUTO_OFF:
+		case AUTO_RUDDER_CALIB:
 			sw_beep();
 			next_display_page = MAIN_DATA;
 			break;
@@ -1196,6 +1199,7 @@ page_act(char pagechange) __wparam
 	if (previous_auto_mode != received_auto_mode) {
 		switch (received_auto_mode) {
 		case AUTO_OFF:
+		case AUTO_RUDDER_CALIB:
 			sw_beep();
 			next_display_page = MAIN_DATA;
 			break;
@@ -2561,6 +2565,12 @@ again:
 			break;
 		case GYRO_CORR:
 			page_gyrocorr(new_page);
+			break;
+		case RUDDER_CORR:
+			if (received_auto_mode == AUTO_OFF) {
+				send_command_engage(AUTO_RUDDER_CALIB,
+				    received_param_slot);
+			}
 			break;
 		case CONF_CMD_FACTORS:
 			page_conf_cmd_factors(new_page);
