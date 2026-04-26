@@ -29,6 +29,7 @@
 #include <pic18fregs.h>
 #include <stdio.h>
 #include <autopilot_serial.h>
+#include <nmea2000.h>
 
 char uart_txbuf[UART_BUFSIZE];
 unsigned char uart_txbuf_prod;
@@ -37,6 +38,9 @@ volatile unsigned char uart_txbuf_cons;
 PUTCHAR(c) /* Macro */
 {
 	unsigned char new_uart_txbuf_prod;
+#ifdef N2K_PRINTF
+	nmea2000_putchar(c);
+#endif
 #if 1
 	if  (!PORTBbits.RB7)
 		return;
