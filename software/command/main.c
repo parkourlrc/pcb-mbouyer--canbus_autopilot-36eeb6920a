@@ -113,13 +113,8 @@ unsigned char motor_overcurrent_count;
 // #define MOTORCURRENT_MAX 36000U // st2000+
 #define MOTOR_OVERCURRENT_MAX 3 /* 0.3s */
 
-#define RUDDER_MIN (3072 >> 4)
-#define RUDDER_MAX (29736 >> 4)
-
-#define RUDDER_MIN_TOL ((RUDDER_MIN) + (RUDDER_MAX - RUDDER_MIN) / 10)
-#define RUDDER_MAX_TOL ((RUDDER_MAX) - (RUDDER_MAX - RUDDER_MIN) / 10)
-static int rudder_min;
-static int rudder_max;
+#define RUDDER_MIN (2048 >> 4)
+#define RUDDER_MAX (30720 >> 4)
 
 /*
  * rudder PID parameters. half move (13330 / 16) = 833 in about 4s,
@@ -135,6 +130,11 @@ int rudder_cons;
 int previous_rudder;
 int previous_acuator_cmd;
 
+static unsigned char rudder_calib_state;
+#define RCS_NONE	0
+#define RCS_ACTIVE	(unsigned char)(1 << 0)
+#define RCS_END		(unsigned char)(1 << 1)
+
 /*
  * steering PID parameters. 
  * For output in R (inputs are in R, R/s and R.s * 10) (with R = rad * 10000)
@@ -143,6 +143,16 @@ int previous_acuator_cmd;
 struct steering_factors {
 	int  factors[3];
 } steering_factors[NPARAMS];
+#define STF_OFFSET 0
+
+struct rudder_limits {
+	int rl_min;
+	int rl_max;
+} rudder_limits;
+#define RL_OFFSET (sizeof(struct steering_factors) * NPARAMS)
+
+#define rudder_min rudder_limits.rl_min
+#define rudder_max rudder_limits.rl_max
 
 static char steering_factors_slot;
 
@@ -153,7 +163,9 @@ read_factors_from_eeprom(void)
 {
 	char *d = (void *)&steering_factors[0];
 	char i, j;
-	for (i = 0; i < sizeof(struct steering_factors) * NPARAMS; i++)
+	for (i = STF_OFFSET;
+	    i < STF_OFFSET + sizeof(struct steering_factors) * NPARAMS;
+	    i++)
 		d[i] = eeprom_read(i);
 	for (i = 0; i < NPARAMS; i++) {
 		for (j = 0; j < 3; j++) {
@@ -166,12 +178,35 @@ read_factors_from_eeprom(void)
 }
 
 static void
+read_rudder_limits_from_eeprom(void)
+{
+	char *d = (void *)&rudder_limits;
+	char i;
+	for (i = RL_OFFSET; i < RL_OFFSET + sizeof(struct rudder_limits); i++)
+		d[i] = eeprom_read(i);
+	if (rudder_min > (RUDDER_MIN + RUDDER_MAX) / 2 ||
+	    rudder_max < (RUDDER_MIN + RUDDER_MAX) / 2) {
+		rudder_min = RUDDER_MIN;
+		rudder_max = RUDDER_MAX;
+	}
+}
+
+static void
 write_factors_to_eeprom(char slot) __wparam
 {
 	char *d = (void *)&steering_factors[slot];
 	char i;
 	for (i = 0; i < sizeof(struct steering_factors); i++)
-		eeprom_write(i + slot * sizeof(struct steering_factors), d[i]);
+		eeprom_write(STF_OFFSET + i + slot * sizeof(struct steering_factors), d[i]);
+}
+
+static void
+write_rudder_limits_to_eeprom()
+{
+	char *d = (void *)&rudder_limits;
+	char i;
+	for (i = RL_OFFSET; i < RL_OFFSET + sizeof(struct rudder_limits); i++)
+		eeprom_write(i, d[i]);
 }
 
 static void
@@ -180,8 +215,8 @@ send_command_status(void)
 	long rudder_report;
 	struct private_command_status *data = (void *)&nmea2000_data[0];
 
-	rudder_report = a2d_rudder - (RUDDER_MIN + RUDDER_MAX) / 2;
-	rudder_report = rudder_report * 200 / (RUDDER_MAX - RUDDER_MIN);
+	rudder_report = a2d_rudder - (rudder_min + rudder_max) / 2;
+	rudder_report = rudder_report * 200 / (rudder_max - rudder_min);
 	PGN2ID(PRIVATE_COMMAND_STATUS, msg.id);
 	msg.id.priority = NMEA2000_PRIORITY_INFO;
 	msg.dlc = sizeof(struct private_command_status);
@@ -326,8 +361,6 @@ user_receive()
 				rudder_cons = previous_rudder =
 				    a2d_rudder;
 				target_rudder = rudder_cons;
-				rudder_min = RUDDER_MIN;
-				rudder_max = RUDDER_MAX;
 				/* init PID */
 				previous_rot_rate = received_rot_rate;
 				/* power on but idle */
@@ -342,6 +375,26 @@ user_receive()
 			}
 			target_heading = d->heading;
 			steering_factors_slot = d->params_slot;
+		} else if (d->auto_mode == AUTO_RUDDER_CALIB) {
+			if (auto_mode == AUTO_OFF) {
+				rudder_calib_state = RCS_ACTIVE;
+				LEDR = LEDG = 0;
+				softintrs.bits.int_ledo = 0;
+				/* init rudder pos */
+				previous_rudder = a2d_rudder;
+				rudder_cons = RUDDER_MIN;
+				/* power on but idle */
+				EN_ALL = 1;
+				IN_A = 0;
+				IN_B = 0;
+				PWM = 0;
+				CCPR2L = 0;
+				CCP2CON = 0; /* PWM off */
+			} else {
+				/* ignore command */
+				decoded = 1;
+				return;
+			}
 		}
 		auto_mode = d->auto_mode;
 		if (need_msg_update)
@@ -408,6 +461,46 @@ user_receive()
 #endif
 }
 
+static void
+rudder_calib_ovc()
+{
+}
+
+static void
+rudder_calib_ovc_done()
+{
+	/*
+	 * register new min or max.
+	 * we keep a margin of 20, which is just a bit more than 1%
+	 */
+	if (rudder_cons < (RUDDER_MIN+RUDDER_MAX) / 2) {
+		rudder_min = a2d_rudder + 20;
+		printf("new rudder_min %d\n", rudder_min);
+		rudder_cons = RUDDER_MAX;
+	} else {
+		rudder_max = a2d_rudder - 20;
+		printf("new rudder_max %d\n", rudder_max);
+		write_rudder_limits_to_eeprom();
+		/* move back to center */
+		rudder_cons = (rudder_min + rudder_max) / 2;
+		rudder_calib_state = RCS_END;
+	}
+}
+
+static void
+move_acuator_ovc()
+{
+	if (rudder_cons > rudder_max) {
+		rudder_cons = rudder_max;
+	} else if (rudder_cons < rudder_min) {
+		rudder_cons = rudder_min;
+	} else if (
+	    !err_list.bits.output_overload &&
+	    !err_ack.bits.output_overload) {
+		err_list.bits.output_overload = 1;
+	}
+}
+
 /* compute needed acuator move */
 static unsigned char
 move_acuator(void)
@@ -436,8 +529,14 @@ move_acuator(void)
 	rudder_speed = previous_rudder - a2d_rudder;
 	previous_rudder = a2d_rudder;
 
-	if (rudder_error < 10 && rudder_error >= -10)
+	if (rudder_error < 10 && rudder_error >= -10) {
+		if (rudder_calib_state & RCS_END) {
+			auto_mode = AUTO_OFF;
+			rudder_calib_state = RCS_NONE;
+			return 1;
+		}
 		return 0;
+	}
 	acuator_cmd = (rudder_error * RUDDER_ERR_FACTOR) +
 		      (rudder_speed * RUDDER_DIFF_FACTOR);
 	acuator_cmd = acuator_cmd / RUDDER_DIVIDE_FACTOR;
@@ -512,7 +611,7 @@ compute_rudder_cons(void)
 	int d_rot;
 	int target_rot;
 
-	if (received_heading == HEADING_INVALID)
+	if (received_heading == HEADING_INVALID) 
 		return;
 
 	target_rot = 0;
@@ -564,10 +663,10 @@ compute_rudder_cons(void)
 	/* convert back to deg */
 #if 0
 	rudder_correct = (rudder_correct / 100000 *
-			(float)((RUDDER_MAX - RUDDER_MIN) / 1047 ));
+			(float)((rudder_max - rudder_min) / 1047 ));
 #endif
 	rudder_correct = (rudder_correct * 0.000000009551098 *
-	    (float)((RUDDER_MAX - RUDDER_MIN)));
+	    (float)((rudder_max - rudder_min)));
 
 	target_rudder += rudder_correct;
 	if (target_rudder < rudder_min)
@@ -600,6 +699,7 @@ main(void) __naked
 	counter_1hz = 10;
 
 	auto_mode = AUTO_OFF;
+	rudder_calib_state = RCS_NONE;
 	target_heading = HEADING_INVALID;
 	led_wait = 5;
 	received_heading = HEADING_INVALID;
@@ -734,12 +834,13 @@ main(void) __naked
 	LEDG = 0;
 	conv_count = 0;
 	motor_overcurrent_count = 0;
-	a2d_rudder = (RUDDER_MIN + RUDDER_MAX) / 2;
 	a2d_motorcurrent = 0;
 	err_list.byte = err_ack.byte = 0;
 
 	previous_acuator_cmd = 0;
 	read_factors_from_eeprom();
+	read_rudder_limits_from_eeprom();
+	a2d_rudder = (rudder_min + rudder_max) / 2;
 
 #if 0
 	steering_factors[0].factors[0] = 1000;
@@ -803,6 +904,9 @@ again:
 					EN_ALL = 1;
 					err_list.bits.output_overload = 0;
 					err_ack.bits.output_overload = 0;
+					if (rudder_calib_state != RCS_NONE) {
+						rudder_calib_ovc_done();
+					}
 				}
 			}
 			if (a2d_motorcurrent > MOTORCURRENT_MAX) {
@@ -812,14 +916,10 @@ again:
 					printf("E %d", a2d_motorcurrent);
 					EN_ALL = 0;
 					acuator_temp_off = 10;
-					if (a2d_rudder > RUDDER_MAX_TOL) {
-						rudder_max = a2d_rudder;
-					} else if (a2d_rudder < RUDDER_MIN_TOL){
-						rudder_min = a2d_rudder;
-					} else if (
-					    !err_list.bits.output_overload &&
-					    !err_ack.bits.output_overload) {
-						err_list.bits.output_overload = 1;
+					if (rudder_calib_state != RCS_NONE) {
+						rudder_calib_ovc();
+					} else {
+						move_acuator_ovc();
 					}
 				}
 			} else {
@@ -834,8 +934,8 @@ again:
 				err_list.bits.output_error = 0;
 				err_ack.bits.output_error = 0;
 			}
-			if (a2d_rudder < RUDDER_MIN - 30 ||
-			    a2d_rudder > RUDDER_MAX + 30) {
+			if (a2d_rudder < rudder_min - 30 ||
+			    a2d_rudder > rudder_max + 30) {
 				if (!err_list.bits.no_rudder_data &&
 				    !err_ack.bits.no_rudder_data) {
 					err_list.bits.no_rudder_data = 1;
@@ -872,7 +972,8 @@ again:
 				conv_count = 0;
 				needs_status_update = 1;
 			}
-			if (auto_mode == AUTO_HEAD) {
+			if (auto_mode == AUTO_HEAD ||
+			    rudder_calib_state != RCS_NONE) {
 				needs_status_update |= move_acuator();
 			}
 			if (needs_status_update) {
