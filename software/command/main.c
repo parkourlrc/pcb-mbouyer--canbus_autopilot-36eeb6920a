@@ -260,7 +260,7 @@ user_receive()
 		break;
 	}
 	case PRIVATE_COMMAND_ACUATOR:
-		if (auto_mode & AUTO_STANDBY) {
+		if (auto_mode == AUTO_STANDBY) {
 			struct private_command_acuator *d = (void *)rdata;
 			char move = d->move;
 			decoded = 1;
@@ -308,7 +308,7 @@ user_receive()
 			CCPR2L = 0;
 			CCP2CON = 0; /* PWM off */
 			target_heading = HEADING_INVALID;
-		} else if (d->auto_mode & AUTO_STANDBY) {
+		} else if (d->auto_mode == AUTO_STANDBY) {
 			LEDR = LEDG = 0;
 			softintrs.bits.int_ledo = 0;
 			EN_ALL = 1;
@@ -318,11 +318,10 @@ user_receive()
 			CCPR2L = 0;
 			CCP2CON = 0; /* PWM off */
 			target_heading = HEADING_INVALID;
-		} else if (d->auto_mode & AUTO_HEAD) {
-			if ((auto_mode & AUTO_HEAD) == 0) {
+		} else if (d->auto_mode == AUTO_HEAD) {
+			if (auto_mode != AUTO_HEAD) {
 				LEDR = LEDG = 0;
 				softintrs.bits.int_ledo = 0;
-				auto_mode = AUTO_HEAD;
 				/* init rudder pos */
 				rudder_cons = previous_rudder =
 				    a2d_rudder;
@@ -779,7 +778,7 @@ again:
 			ADCON0bits.GO = 1; /* start */
 		}
 
-		if ((auto_mode & AUTO_STANDBY) != 0 &&
+		if (auto_mode == AUTO_STANDBY &&
 		    (timer0_read() - acuator_time) > 2000) {
 			IN_A = 0;
 			IN_B = 0;
@@ -857,10 +856,10 @@ again:
 					}
 					if (auto_mode == AUTO_OFF) {
 						led_wait = 5;
-					} else if (auto_mode & AUTO_STANDBY) {
+					} else if (auto_mode == AUTO_STANDBY) {
 						softintrs.bits.int_ledo = 1;
 						led_wait = 1;
-					} else if (auto_mode & AUTO_HEAD) {
+					} else if (auto_mode == AUTO_HEAD) {
 						softintrs.bits.int_ledo = 1;
 						led_wait = 5;
 					}
@@ -873,7 +872,7 @@ again:
 				conv_count = 0;
 				needs_status_update = 1;
 			}
-			if ((auto_mode & AUTO_HEAD) != 0) {
+			if (auto_mode == AUTO_HEAD) {
 				needs_status_update |= move_acuator();
 			}
 			if (needs_status_update) {
@@ -896,7 +895,7 @@ again:
 			last_capteur_data = timer0_read();
 			err_list.bits.no_capteur_data = 0;
 			err_ack.bits.no_capteur_data = 0;
-			if (auto_mode & AUTO_HEAD) {
+			if (auto_mode == AUTO_HEAD) {
 				compute_rudder_cons();
 			}
 		}
