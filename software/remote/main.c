@@ -433,6 +433,8 @@ again:
 			}
 		}
 		if (softintrs & INT_RADIO0) {
+			printf("rx0 sn 0x%2x%2x%2x ",
+			    rrx_buf0[2], rrx_buf0[1], rrx_buf0[0]);
 			if (rrx_buf0[0] == RADIO_SN0 &&
 			    rrx_buf0[1] == RADIO_SN1 &&
 			    rrx_buf0[2] == RADIO_SN2) {
@@ -440,13 +442,13 @@ again:
 				last_txv = rrx_buf0[5];
 				last_state = rrx_buf0[6];
 				last_rssi = rrx_buf0[7];
-				printf("rx0 sn 0x%2x%2x%2x ",
-				    rrx_buf0[2], rrx_buf0[1], rrx_buf0[0]);
 				softintrs &= ~INT_RADIO0;
 				buttons_change();
 			}
 		}
 		if (softintrs & INT_RADIO1) {
+			printf("rx1 sn 0x%2x%2x%2x ",
+			    rrx_buf1[2], rrx_buf1[1], rrx_buf1[0]);
 			if (rrx_buf1[0] == RADIO_SN0 &&
 			    rrx_buf1[1] == RADIO_SN1 &&
 			    rrx_buf1[2] == RADIO_SN2) {
@@ -454,8 +456,6 @@ again:
 				last_txv = rrx_buf1[5];
 				last_state = rrx_buf1[6];
 				last_rssi = rrx_buf1[7];
-				printf("rx1 sn 0x%2x%2x%2x ",
-				    rrx_buf1[2], rrx_buf1[1], rrx_buf1[0]);
 				softintrs &= ~INT_RADIO1;
 				buttons_change();
 			}
