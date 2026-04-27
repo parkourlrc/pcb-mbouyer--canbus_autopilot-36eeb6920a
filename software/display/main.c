@@ -2570,6 +2570,9 @@ again:
 			if (received_auto_mode == AUTO_OFF) {
 				send_command_engage(AUTO_RUDDER_CALIB,
 				    received_param_slot);
+				next_display_page = RAW_DATA_CMD;
+			} else {
+				next_display_page = MAIN_DATA;
 			}
 			break;
 		case CONF_CMD_FACTORS:
